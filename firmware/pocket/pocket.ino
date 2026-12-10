@@ -3,6 +3,7 @@
 #include "config.h"
 #include "input.h"
 #include "library.h"
+#include "net.h"
 #include "stats.h"
 #include "ui.h"
 #include "web.h"
@@ -19,7 +20,7 @@ int wrap(int value, int count) { return ((value % count) + count) % count; }
 
 void showClock(bool full) {
   char clockText[6] = "--:--";
-  String date = "Mở Wi-Fi để lấy giờ";
+  String date = netSsid().length() ? "Select: đồng bộ giờ" : "Mở Wi-Fi để cài đặt";
   time_t now = time(nullptr);
   if (now > 1700000000) {
     struct tm t;
@@ -31,6 +32,17 @@ void showClock(bool full) {
     shownMinute = t.tm_min;
   }
   uiClock(clockText, date.c_str(), full);
+}
+
+void syncClock() {
+  String lines[] = { "Đang kết nối Wi-Fi...", netSsid() };
+  uiInfo("ĐỒNG HỒ", lines, 2);
+  if (!netSyncTime()) {
+    String failed[] = { "Không lấy được giờ.", "Kiểm tra tên, mật khẩu", "và dùng mạng 2.4 GHz." };
+    uiInfo("ĐỒNG HỒ", failed, 3);
+    delay(3000);
+  }
+  inputRead();   // bỏ các lần bấm trong lúc chờ
 }
 
 void draw(bool full) {
@@ -119,12 +131,22 @@ void loop() {
       else if (homeSel == 3) { webStart(); screenId = UPLOAD; }
       else if (homeSel == 4) screenId = SETTINGS;
       else screenId = LATENCY;
+      if (screenId == CLOCK && time(nullptr) < 1700000000 && netSsid().length()) {
+        inputAt = 0;   // không tính thời gian chờ mạng vào độ trễ
+        syncClock();
+      }
       show(screenId == NOTE || screenId == CLOCK);
     }
   } else if (screenId == LIST && libCount() > 0) {
     if (in.steps) { bookSel = wrap(bookSel + in.steps, libCount()); show(); }
     if (in.select && openTimed(false)) {
       screenId = READER;
+      show(true);
+    }
+  } else if (screenId == CLOCK) {
+    if (in.select && netSsid().length()) {
+      inputAt = 0;
+      syncClock();
       show(true);
     }
   } else if (screenId == SETTINGS) {

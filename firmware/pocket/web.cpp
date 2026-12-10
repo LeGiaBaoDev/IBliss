@@ -5,6 +5,7 @@
 #include "config.h"
 #include "text.h"
 #include "library.h"
+#include "net.h"
 #include "web.h"
 
 static WebServer server(80);
@@ -57,6 +58,15 @@ static void handleNote() {
   goRoot();
 }
 
+static void handleWifi() {
+  String ssid = server.arg("ssid");
+  if (ssid.length()) {
+    netSave(ssid, server.arg("pass"));
+    message = "Đã lưu Wi-Fi. Trên máy: Back, vào Đồng hồ, bấm Select.";
+  }
+  goRoot();
+}
+
 // Điện thoại gửi giờ (giây UTC) khi mở trang
 static void handleTime() {
   long t = server.arg("t").toInt();
@@ -80,6 +90,10 @@ static void handleRoot() {
             " <input type=hidden name=name value='" + n + "'><button>Xoá</button></form>";
   }
   html += "<p>Còn trống: " + String((LittleFS.totalBytes() - LittleFS.usedBytes()) / 1024) + " KB</p>";
+  html += "<hr><h3>Wi-Fi nhà (để lấy giờ)</h3>";
+  if (netSsid().length()) html += "<p>Đang lưu: " + escapeHtml(netSsid()) + "</p>";
+  html += "<form method=post action=/wifi><input name=ssid placeholder='Tên Wi-Fi' required> "
+          "<input name=pass type=password placeholder='Mật khẩu'> <button>Lưu</button></form>";
   html += "<hr><h3>Ghi chú</h3><form method=post action=/note>"
           "<textarea name=note rows=8 style='width:100%'>" + escapeHtml(readNote()) +
           "</textarea><button>Lưu ghi chú</button></form>"
@@ -133,6 +147,7 @@ void webBegin() {
   server.on("/delete", HTTP_POST, handleDelete);
   server.on("/note", HTTP_POST, handleNote);
   server.on("/time", HTTP_POST, handleTime);
+  server.on("/wifi", HTTP_POST, handleWifi);
 }
 
 void webStart() {
