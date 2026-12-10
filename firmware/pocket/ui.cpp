@@ -9,15 +9,17 @@
 static GxEPD2_BW<GxEPD2_420_GDEY042T81, GxEPD2_420_GDEY042T81::HEIGHT>
   display(GxEPD2_420_GDEY042T81(PIN_CS, PIN_DC, PIN_RST, PIN_BUSY));
 
-// Vẽ mỗi điểm thành ô 2x2 để có chữ lớn
-class Doubled : public Adafruit_GFX {
+// Vẽ mỗi điểm thành ô scale x scale để có chữ lớn
+class Scaled : public Adafruit_GFX {
 public:
-  Doubled() : Adafruit_GFX(200, 150) {}
+  Scaled(int s) : Adafruit_GFX(400 / s, 300 / s), scale(s) {}
   void drawPixel(int16_t x, int16_t y, uint16_t color) override {
-    ::display.fillRect(x * 2, y * 2, 2, 2, color);
+    ::display.fillRect(x * scale, y * scale, scale, scale, color);
   }
+private:
+  int scale;
 };
-static Doubled doubled;
+static Scaled doubled(2), huge(8);
 static U8G2_FOR_ADAFRUIT_GFX u8g2;
 
 static void useFont(bool big) {
@@ -79,6 +81,22 @@ void uiInfo(const char* t, const String* lines, int count) {
     useFont(true);
     title(t);
     for (int i = 0; i < count; i++) print(6, 44 + i * 22, lines[i].c_str());
+  } while (display.nextPage());
+  display.powerOff();
+}
+
+void uiClock(const char* time, const char* date, bool full) {
+  start(full);
+  do {
+    display.fillScreen(GxEPD_WHITE);
+    useFont(true);
+    title("ĐỒNG HỒ");
+    print(6, 135, date);
+    u8g2.begin(huge);
+    u8g2.setFont(u8g2_font_unifont_t_vietnamese2);
+    u8g2.setFontMode(1);
+    u8g2.setForegroundColor(GxEPD_BLACK);
+    print(5, 22, time);   // "HH:MM" rộng 40 điểm x 8 = 320
   } while (display.nextPage());
   display.powerOff();
 }

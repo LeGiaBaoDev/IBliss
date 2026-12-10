@@ -1,6 +1,7 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <LittleFS.h>
+#include <sys/time.h>
 #include "config.h"
 #include "text.h"
 #include "library.h"
@@ -26,6 +27,46 @@ static String safeName(const String& name) {
   return out + ".txt";
 }
 
+static void goRoot();
+
+static String escapeHtml(String s) {
+  s.replace("&", "&amp;");
+  s.replace("<", "&lt;");
+  return s;
+}
+
+static String readNote() {
+  File f = LittleFS.open(NOTE_PATH);
+  if (!f) return "";
+  String s = f.readString();
+  f.close();
+  return s;
+}
+
+static void handleNote() {
+  String note = server.arg("note");
+  if (note.length() > MAX_NOTE) {
+    message = "Ghi chú quá dài, chưa lưu";
+  } else {
+    File f = LittleFS.open(NOTE_PATH, "w");
+    bool ok = f && f.print(note) == note.length();
+    if (f) f.close();
+    libForget("/note");
+    message = ok ? "Đã lưu ghi chú" : "Không lưu được ghi chú";
+  }
+  goRoot();
+}
+
+// Điện thoại gửi giờ (giây UTC) khi mở trang
+static void handleTime() {
+  long t = server.arg("t").toInt();
+  if (t > 1700000000L) {
+    timeval tv = { (time_t)t, 0 };
+    settimeofday(&tv, nullptr);
+  }
+  server.send(204);
+}
+
 static void handleRoot() {
   String html = "<meta charset=utf-8><meta name=viewport content='width=device-width'>"
                 "<body style='font-family:sans-serif;padding:16px'><h2>E-Paper Pocket</h2>";
@@ -39,6 +80,10 @@ static void handleRoot() {
             " <input type=hidden name=name value='" + n + "'><button>Xoá</button></form>";
   }
   html += "<p>Còn trống: " + String((LittleFS.totalBytes() - LittleFS.usedBytes()) / 1024) + " KB</p>";
+  html += "<hr><h3>Ghi chú</h3><form method=post action=/note>"
+          "<textarea name=note rows=8 style='width:100%'>" + escapeHtml(readNote()) +
+          "</textarea><button>Lưu ghi chú</button></form>"
+          "<script>fetch('/time',{method:'POST',body:new URLSearchParams({t:Math.floor(Date.now()/1000)})})</script>";
   server.send(200, "text/html; charset=utf-8", html);
 }
 
@@ -86,6 +131,8 @@ void webBegin() {
   server.on("/", HTTP_GET, handleRoot);
   server.on("/upload", HTTP_POST, goRoot, handleUpload);
   server.on("/delete", HTTP_POST, handleDelete);
+  server.on("/note", HTTP_POST, handleNote);
+  server.on("/time", HTTP_POST, handleTime);
 }
 
 void webStart() {

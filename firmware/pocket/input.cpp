@@ -7,11 +7,13 @@ static volatile int encSteps = 0;
 static volatile bool pressed[6];
 static volatile uint32_t lastPress[6];
 static volatile uint32_t lastEnc = 0;
+static volatile uint32_t firstAt = 0;
 
 static void IRAM_ATTR onEncoder() {
   uint32_t now = micros();
   if (now - lastEnc < 2000) return;
   lastEnc = now;
+  if (!firstAt) firstAt = millis();
   if (digitalRead(ENC_DT)) encSteps = encSteps + 1;
   else encSteps = encSteps - 1;
 }
@@ -22,6 +24,7 @@ static void IRAM_ATTR onButton(void* arg) {
   if (now - lastPress[i] < 200) return;
   lastPress[i] = now;
   pressed[i] = true;
+  if (!firstAt) firstAt = now;
 }
 
 void inputBegin() {
@@ -40,8 +43,10 @@ Input inputRead() {
   int steps = encSteps;
   encSteps = 0;
   for (int i = 0; i < 6; i++) { p[i] = pressed[i]; pressed[i] = false; }
+  uint32_t at = firstAt;
+  firstAt = 0;
   interrupts();
   if (p[3]) steps--;
   if (p[4]) steps++;
-  return { steps, p[0], p[1], p[2] || p[5] };
+  return { steps, p[0], p[1], p[2] || p[5], at };
 }

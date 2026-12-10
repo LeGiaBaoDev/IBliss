@@ -23,3 +23,5 @@
 #define MAX_BOOKS 50
 #define MAX_PAGES 6000
 #define MAX_SIZE (300 * 1024)
+#define MAX_NOTE 4000
+#define NOTE_PATH "/notes.txt"

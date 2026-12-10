@@ -39,8 +39,8 @@ void libScan() {
 int libCount() { return count; }
 const String& libName(int i) { return names[i]; }
 
-bool libOpen(int i, int cols, int lines) {
-  File f = LittleFS.open("/books/" + names[i]);
+static bool openFile(const String& path, const String& id, int cols, int lines) {
+  File f = LittleFS.open(path);
   if (!f) return false;
   int size = f.size();
   if (size > MAX_SIZE) size = MAX_SIZE;
@@ -51,7 +51,7 @@ bool libOpen(int i, int cols, int lines) {
   int got = f.read((uint8_t*)text, size);
   f.close();
   textLen = cleanText(text, got);
-  current = names[i];
+  current = id;
 
   // Chia trang, rồi tìm trang chứa vị trí đã lưu (đổi cỡ chữ vẫn đúng chỗ)
   int saved = prefs.getInt(key(current).c_str(), 0);
@@ -69,6 +69,16 @@ bool libOpen(int i, int cols, int lines) {
   }
   if (pages == 0) { starts[0] = 0; pages = 1; }
   return true;
+}
+
+bool libOpen(int i, int cols, int lines) {
+  return openFile("/books/" + names[i], names[i], cols, lines);
+}
+
+// Tên sách không chứa '/', nên khóa "/note" không bị trùng
+bool libOpenNote(int cols, int lines) {
+  if (!LittleFS.exists(NOTE_PATH)) LittleFS.open(NOTE_PATH, "w").close();
+  return openFile(NOTE_PATH, "/note", cols, lines);
 }
 
 bool libTurn(int steps) {
