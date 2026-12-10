@@ -14,7 +14,7 @@ class Doubled : public Adafruit_GFX {
 public:
   Doubled() : Adafruit_GFX(200, 150) {}
   void drawPixel(int16_t x, int16_t y, uint16_t color) override {
-    display.fillRect(x * 2, y * 2, 2, 2, color);
+    ::display.fillRect(x * 2, y * 2, 2, 2, color);
   }
 };
 static Doubled doubled;
