@@ -23,5 +23,8 @@
 #define MAX_BOOKS 50
 #define MAX_PAGES 6000
 #define MAX_SIZE (300 * 1024)
-#define MAX_NOTE 4000
-#define NOTE_PATH "/notes.txt"
+#define MAX_NOTE 4000   // byte cho cả tiêu đề, dấu xuống dòng và nội dung
+#define NOTE_PATH "/notes.txt"   // bản cũ, chỉ dùng để chuyển sang /notes
+#define NOTES_DIR "/notes"
+#define MAX_NOTES 20
+#define MAX_TITLE 60

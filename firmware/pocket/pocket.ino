@@ -4,19 +4,28 @@
 #include "input.h"
 #include "library.h"
 #include "net.h"
+#include "notes.h"
 #include "stats.h"
 #include "ui.h"
 #include "web.h"
 
-enum { HOME, LIST, READER, UPLOAD, SETTINGS, NOTE, CLOCK, LATENCY };
-const char* SCREENS[] = { "home", "list", "reader", "upload", "settings", "note", "clock", "latency" };
+enum { HOME, LIST, READER, UPLOAD, SETTINGS, NOTE, CLOCK, LATENCY, NOTES };
+const char* SCREENS[] = { "home", "list", "reader", "upload", "settings", "note", "clock", "latency", "notes" };
 const int HOME_COUNT = 6;
 uint32_t inputAt = 0;   // thời điểm thao tác đang xử lý
 int shownMinute = -1;
 int screenId = HOME;
-int homeSel = 0, bookSel = 0, setSel = 0, turns = 0;
+int homeSel = 0, bookSel = 0, setSel = 0, noteSel = 0, turns = 0;
 
 int wrap(int value, int count) { return ((value % count) + count) % count; }
+
+String ellipsize(const String& s, int maxChars) {
+  int chars = 0;
+  for (unsigned i = 0; i < s.length(); i++) {
+    if ((s[i] & 0xC0) != 0x80 && ++chars > maxChars) return s.substring(0, i) + "...";
+  }
+  return s;
+}
 
 void showClock(bool full) {
   char clockText[6] = "--:--";
@@ -66,9 +75,15 @@ void draw(bool full) {
     String lines[5];
     statsReport(lines);
     uiInfo("ĐỘ TRỄ", lines, 5);
-  } else if (screenId == NOTE && libLen() == 0) {
-    String lines[] = { "Chưa có ghi chú.", "Mở Wi-Fi để viết." };
-    uiInfo("GHI CHÚ", lines, 2);
+  } else if (screenId == NOTES) {
+    if (noteCount() == 0) {
+      String lines[] = { "Chưa có ghi chú.", "Mở Wi-Fi để viết." };
+      uiInfo("GHI CHÚ", lines, 2);
+    } else {
+      static String items[MAX_NOTES];
+      for (int i = 0; i < noteCount(); i++) items[i] = ellipsize(noteAt(i).title, 21);
+      uiMenu("GHI CHÚ", items, noteCount(), noteSel, full);
+    }
   } else {
     uiPage(bigFont(), full);
   }
@@ -87,7 +102,7 @@ void show(bool full = false) {
 bool openTimed(bool note) {
   uint32_t start = millis();
   bool big = bigFont();
-  bool ok = note ? libOpenNote(uiCols(big), uiLines(big))
+  bool ok = note ? libOpenNote(noteAt(noteSel).id, uiCols(big), uiLines(big))
                  : libOpen(bookSel, uiCols(big), uiLines(big));
   if (ok) statsOpen(millis() - start);
   return ok;
@@ -98,6 +113,7 @@ void setup() {
   setenv("TZ", "ICT-7", 1);   // giờ Việt Nam
   tzset();
   libBegin();
+  notesBegin();
   webBegin();
   inputBegin();
   uiBegin();
@@ -118,15 +134,13 @@ void loop() {
 
   if ((in.back || in.home) && screenId != HOME) {
     if (screenId == UPLOAD) webStop();
-    screenId = (!in.home && screenId == READER) ? LIST : HOME;
+    screenId = in.home ? HOME : screenId == READER ? LIST : screenId == NOTE ? NOTES : HOME;
     show();
   } else if (screenId == HOME) {
     if (in.steps) { homeSel = wrap(homeSel + in.steps, HOME_COUNT); show(); }
     if (in.select) {
       if (homeSel == 0) { libScan(); if (bookSel >= libCount()) bookSel = 0; screenId = LIST; }
-      else if (homeSel == 1) {
-        if (openTimed(true)) screenId = NOTE;
-      }
+      else if (homeSel == 1) { notesScan(); if (noteSel >= noteCount()) noteSel = 0; screenId = NOTES; }
       else if (homeSel == 2) screenId = CLOCK;
       else if (homeSel == 3) { webStart(); screenId = UPLOAD; }
       else if (homeSel == 4) screenId = SETTINGS;
@@ -135,12 +149,18 @@ void loop() {
         inputAt = 0;   // không tính thời gian chờ mạng vào độ trễ
         syncClock();
       }
-      show(screenId == NOTE || screenId == CLOCK);
+      show(screenId == CLOCK);
     }
   } else if (screenId == LIST && libCount() > 0) {
     if (in.steps) { bookSel = wrap(bookSel + in.steps, libCount()); show(); }
     if (in.select && openTimed(false)) {
       screenId = READER;
+      show(true);
+    }
+  } else if (screenId == NOTES && noteCount() > 0) {
+    if (in.steps) { noteSel = wrap(noteSel + in.steps, noteCount()); show(); }
+    if (in.select && openTimed(true)) {
+      screenId = NOTE;
       show(true);
     }
   } else if (screenId == CLOCK) {

@@ -3,6 +3,7 @@
 #include "config.h"
 #include "text.h"
 #include "library.h"
+#include "notes.h"
 
 static Preferences prefs;
 static String names[MAX_BOOKS];
@@ -75,10 +76,9 @@ bool libOpen(int i, int cols, int lines) {
   return openFile("/books/" + names[i], names[i], cols, lines);
 }
 
-// Tên sách không chứa '/', nên khóa "/note" không bị trùng
-bool libOpenNote(int cols, int lines) {
-  if (!LittleFS.exists(NOTE_PATH)) LittleFS.open(NOTE_PATH, "w").close();
-  return openFile(NOTE_PATH, "/note", cols, lines);
+// Tên sách không chứa '/', nên khóa "/n<id>" không bị trùng
+bool libOpenNote(int id, int cols, int lines) {
+  return openFile(notePath(id), "/n" + String(id), cols, lines);
 }
 
 bool libTurn(int steps) {

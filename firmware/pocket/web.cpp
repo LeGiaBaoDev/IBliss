@@ -6,6 +6,8 @@
 #include "text.h"
 #include "library.h"
 #include "net.h"
+#include "notes.h"
+#include <uri/UriBraces.h>
 #include "web.h"
 
 static WebServer server(80);
@@ -38,21 +40,18 @@ static void sendErr(int code, const char* msg) {
   sendJson(code, String("{\"error\":\"") + msg + "\"}");
 }
 
-static String jsonEscape(String s) {
-  s.replace("\\", "\\\\");
-  s.replace("\"", "\\\"");
-  s.replace("\n", "\\n");
-  s.replace("\r", "");
-  s.replace("\t", "\\t");
-  return s;
-}
-
-static String readNote() {
-  File f = LittleFS.open(NOTE_PATH);
-  if (!f) return "";
-  String s = f.readString();
-  f.close();
-  return s;
+static String jsonEscape(const String& s) {
+  String out;
+  for (unsigned i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if (c == '"' || c == '\\') { out += '\\'; out += c; }
+    else if (c == '\n') out += "\\n";
+    else if (c == '\t') out += "\\t";
+    else if (c == '\r') continue;
+    else if ((uint8_t)c < 0x20) out += ' ';
+    else out += c;
+  }
+  return out;
 }
 
 // GET /api/info -> {"free":KB,"ssid":"...","books":[{"name","size"}]}
@@ -68,18 +67,47 @@ static void handleInfo() {
   sendJson(200, j + "]}");
 }
 
-// GET /api/note -> {"note":"..."}
-static void handleNoteGet() { sendJson(200, "{\"note\":\"" + jsonEscape(readNote()) + "\"}"); }
+// GET /api/notes -> {"notes":[{"id":1,"title":"...","size":123}]}
+static void handleNotes() {
+  notesScan();
+  String j = "{\"notes\":[";
+  for (int i = 0; i < noteCount(); i++) {
+    const NoteInfo& n = noteAt(i);
+    j += String(i ? "," : "") + "{\"id\":" + n.id + ",\"title\":\"" + jsonEscape(n.title) + "\",\"size\":" + n.size + "}";
+  }
+  sendJson(200, j + "]}");
+}
 
-// POST /api/note, thân là văn bản thô
-static void handleNotePut() {
-  String note = server.arg("plain");
-  if (note.length() > MAX_NOTE) return sendErr(413, "note too long");
-  File f = LittleFS.open(NOTE_PATH, "w");
-  bool ok = f && f.print(note) == note.length();
-  if (f) f.close();
-  libForget("/note");
-  if (ok) sendJson(200, "{\"ok\":true}"); else sendErr(500, "write failed");
+// GET /api/notes/<id> -> {"id":1,"title":"...","body":"..."}
+static void handleNoteGet() {
+  int id = server.pathArg(0).toInt();
+  String title, body;
+  if (id <= 0 || !noteRead(id, title, body)) return sendErr(404, "not found");
+  sendJson(200, "{\"id\":" + String(id) + ",\"title\":\"" + jsonEscape(title) + "\",\"body\":\"" + jsonEscape(body) + "\"}");
+}
+
+// POST /api/notes (tạo) hoặc /api/notes/<id> (sửa), form: title, body -> {"id":N}
+static void saveNoteFor(int id) {
+  int r = noteSave(id, server.arg("title"), server.arg("body"));
+  if (r > 0) return sendJson(200, "{\"id\":" + String(r) + "}");
+  if (r == NOTE_FULL) sendErr(409, "too many notes (max 20)");
+  else if (r == NOTE_TOO_BIG) sendErr(413, "note too large (max 4000 bytes)");
+  else if (r == NOTE_TITLE_LONG) sendErr(400, "title too long (max 60 bytes)");
+  else if (r == NOTE_MISSING) sendErr(404, "not found");
+  else sendErr(500, "write failed");
+}
+static void handleNoteCreate() { saveNoteFor(0); }
+static void handleNoteEdit() {
+  int id = server.pathArg(0).toInt();
+  if (id <= 0) return sendErr(404, "not found");
+  saveNoteFor(id);
+}
+
+// POST /api/notes/delete, form: id
+static void handleNoteDelete() {
+  int id = server.arg("id").toInt();
+  if (id <= 0 || !noteDelete(id)) return sendErr(404, "not found");
+  sendJson(200, "{\"ok\":true}");
 }
 
 // POST /api/wifi, form: ssid, pass
@@ -101,26 +129,36 @@ static void handleTime() {
 
 // Trang nhỏ cho trình duyệt, dùng chính API ở trên
 static void handleRoot() {
-  server.send(200, "text/html; charset=utf-8",
-    "<meta charset=utf-8><meta name=viewport content='width=device-width'>"
-    "<body style='font-family:sans-serif;padding:16px'><h2>E-Paper Pocket</h2>"
-    "<input type=file id=f accept=.txt> <button onclick=up()>Tải lên</button>"
-    "<div id=l></div><p id=m></p><h3>Ghi chú</h3>"
-    "<textarea id=n rows=8 style='width:100%'></textarea><button onclick=sn()>Lưu ghi chú</button>"
-    "<h3>Wi-Fi nhà</h3><input id=s placeholder='Tên Wi-Fi'> <input id=p type=password placeholder='Mật khẩu'>"
-    "<button onclick=sw()>Lưu</button><script>"
-    "const $=i=>document.getElementById(i),say=t=>$('m').textContent=t;"
-    "async function ld(){const j=await(await fetch('/api/info')).json();"
-    "$('l').innerHTML=j.books.map(b=>`<p>${b.name} (${b.size>>10} KB) <button onclick=\"rm('${b.name}')\">Xoá</button></p>`).join('')"
-    "+`<p>Còn trống: ${j.free} KB</p>`;$('s').placeholder=j.ssid||'Tên Wi-Fi'}"
-    "async function rs(r){say((await r.json()).error||'Xong');ld()}"
-    "function up(){const d=new FormData();d.append('f',$('f').files[0]);fetch('/api/upload',{method:'POST',body:d}).then(rs)}"
-    "function rm(n){fetch('/api/delete',{method:'POST',body:new URLSearchParams({name:n})}).then(rs)}"
-    "function sn(){fetch('/api/note',{method:'POST',body:$('n').value}).then(rs)}"
-    "function sw(){fetch('/api/wifi',{method:'POST',body:new URLSearchParams({ssid:$('s').value,pass:$('p').value})}).then(rs)}"
-    "fetch('/api/note').then(r=>r.json()).then(j=>$('n').value=j.note);ld();"
-    "fetch('/api/time',{method:'POST',body:new URLSearchParams({t:Math.floor(Date.now()/1000)})})"
-    "</script>");
+  server.send(200, "text/html; charset=utf-8", R"HTML(<meta charset=utf-8><meta name=viewport content='width=device-width'>
+<body style='font-family:sans-serif;padding:16px'><h2>E-Paper Pocket</h2>
+<input type=file id=f accept=.txt> <button onclick=up()>Tải lên</button>
+<div id=l></div><p id=m></p>
+<h3>Ghi chú</h3><div id=n></div>
+<input id=t placeholder='Tiêu đề' maxlength=60 style='width:100%;margin-top:8px'>
+<textarea id=b rows=8 style='width:100%'></textarea>
+<button onclick=sn()>Lưu ghi chú</button> <button onclick=nw()>Ghi chú mới</button>
+<h3>Wi-Fi nhà</h3><input id=s placeholder='Tên Wi-Fi'> <input id=p type=password placeholder='Mật khẩu'>
+<button onclick=sw()>Lưu</button>
+<script>
+const $=i=>document.getElementById(i),say=t=>$('m').textContent=t;
+const esc=s=>s.replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+let cur=0;
+async function ld(){const j=await(await fetch('/api/info')).json();
+$('l').innerHTML=j.books.map(b=>`<p>${esc(b.name)} (${b.size>>10} KB) <button onclick="rm('${esc(b.name)}')">Xoá</button></p>`).join('')
++`<p>Còn trống: ${j.free} KB</p>`;$('s').placeholder=j.ssid||'Tên Wi-Fi'}
+async function ln(){const j=await(await fetch('/api/notes')).json();
+$('n').innerHTML=j.notes.map(x=>`<p>${esc(x.title)} (${x.size} B) <button onclick="op(${x.id})">Sửa</button> <button onclick="dn(${x.id})">Xoá</button></p>`).join('')||'<p>Chưa có ghi chú.</p>'}
+async function rs(r){const j=await r.json();say(j.error||'Xong');ld();ln();return j}
+function up(){const d=new FormData();d.append('f',$('f').files[0]);fetch('/api/upload',{method:'POST',body:d}).then(rs)}
+function rm(n){fetch('/api/delete',{method:'POST',body:new URLSearchParams({name:n})}).then(rs)}
+function nw(){cur=0;$('t').value='';$('b').value=''}
+function op(id){fetch('/api/notes/'+id).then(r=>r.json()).then(j=>{cur=j.id;$('t').value=j.title;$('b').value=j.body})}
+function sn(){fetch(cur?'/api/notes/'+cur:'/api/notes',{method:'POST',body:new URLSearchParams({title:$('t').value,body:$('b').value})}).then(rs).then(j=>{if(j.id)cur=j.id})}
+function dn(id){fetch('/api/notes/delete',{method:'POST',body:new URLSearchParams({id})}).then(rs).then(()=>{if(cur==id)nw()})}
+function sw(){fetch('/api/wifi',{method:'POST',body:new URLSearchParams({ssid:$('s').value,pass:$('p').value})}).then(rs)}
+ld();ln();
+fetch('/api/time',{method:'POST',body:new URLSearchParams({t:Math.floor(Date.now()/1000)})})
+</script>)HTML");
 }
 
 static void handleUploadDone() {
@@ -167,8 +205,11 @@ void webBegin() {
   server.on("/api/info", HTTP_GET, handleInfo);
   server.on("/api/upload", HTTP_POST, handleUploadDone, handleUpload);
   server.on("/api/delete", HTTP_POST, handleDelete);
-  server.on("/api/note", HTTP_GET, handleNoteGet);
-  server.on("/api/note", HTTP_POST, handleNotePut);
+  server.on("/api/notes", HTTP_GET, handleNotes);
+  server.on("/api/notes", HTTP_POST, handleNoteCreate);
+  server.on("/api/notes/delete", HTTP_POST, handleNoteDelete);   // trước {} để không bị bắt nhầm
+  server.on(UriBraces("/api/notes/{}"), HTTP_GET, handleNoteGet);
+  server.on(UriBraces("/api/notes/{}"), HTTP_POST, handleNoteEdit);
   server.on("/api/time", HTTP_POST, handleTime);
   server.on("/api/wifi", HTTP_POST, handleWifi);
 }

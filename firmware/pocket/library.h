@@ -6,7 +6,7 @@ void libScan();
 int libCount();
 const String& libName(int i);
 bool libOpen(int i, int cols, int lines);
-bool libOpenNote(int cols, int lines);
+bool libOpenNote(int id, int cols, int lines);
 bool libTurn(int steps);          // true nếu đổi trang
 int libPage();
 int libPageCount();
